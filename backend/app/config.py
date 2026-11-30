@@ -1,3 +1,6 @@
-SECRET_KEY = "CHANGE_ME_LATER_TO_A_RANDOM_SECRET_KEY"
+import os
+import secrets
+
+SECRET_KEY = os.environ.get("SECRET_KEY") or secrets.token_urlsafe(48)
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7 # 7 days
+ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 * 7
