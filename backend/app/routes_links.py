@@ -121,7 +121,7 @@ def reset_password(data: NewPassword, db: DB):
 def guest_for_owner(group, member_id, db, user):
     if group.owner_id != user.id:
         raise HTTPException(403, "Only the owner can invite a guest")
-    member = db.query(Member).filter_by(id=member_id, group_id=group.id, user_id=None).with_for_update().first()
+    member = db.query(Member).filter_by(id=member_id, group_id=group.id, user_id=None, active=True).with_for_update().first()
     if not member:
         raise HTTPException(404, "Guest not found")
     return member
@@ -146,15 +146,15 @@ def revoke_invite(member_id: int, group: Editable, db: DB, user: Account):
 
 def invited_guest(db, token):
     return db.query(Member).filter(Member.invite_digest == digest(token),
-                                   Member.invite_expires > int(time.time()), Member.user_id.is_(None))
+                                   Member.invite_expires > int(time.time()), Member.active.is_(True), Member.user_id.is_(None))
 
 
 @router.post("/invitations/preview")
 def preview_invite(data: Link, user: Account, db: DB):
-    member = invited_guest(db, data.token).first()
-    if not member:
+    invitation = invited_guest(db, data.token).join(Group).with_entities(Member.name, Group.name).first()
+    if not invitation:
         raise HTTPException(410, "This invitation has expired or is no longer available")
-    return {"guest": member.name, "group": db.get(Group, member.group_id).name}
+    return {"guest": invitation[0], "group": invitation[1]}
 
 
 @router.post("/invitations/accept")

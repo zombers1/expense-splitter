@@ -160,20 +160,24 @@ function dashboard() {
     app.innerHTML = `<section class="panel empty-group"><h1>Your groups</h1><p>Create a group for a trip, a household, or a shared meal.</p>${button("Create a group", "new-group", "btn")}</section>`;
     return;
   }
+  const activeMembers = g.members.filter(m => m.active);
+  const formerWithBalances = g.members.filter(m => !m.active && m.balance_cents !== 0);
   const net = myMember().balance_cents;
   const options = state.groups.map(x => `<option value="${x.id}" ${x.id === g.id ? "selected" : ""}>${esc(x.name)}</option>`).join("");
   app.innerHTML = `<div class="between"><label class="actions">Group <select id="groups" class="group-picker">${options}</select></label>
-    ${button("New group", "new-group", "link")}</div>
+    <div class="actions">${button("New group", "new-group", "link")}
+      ${g.owner_id === state.user.id ? button("Delete trip", "remove-trip", "link") : ""}</div></div>
     <div class="titlebar"><h1>${esc(g.name)}</h1>${button("＋ Add expense", "new-expense", "btn")}</div>
     <section class="summary" aria-label="Group totals">
     ${stat("Group spending", money(g.expenses.reduce((sum,e) => sum + e.amount_cents, 0)))}
     ${stat(net > 0 ? "You’re owed" : net < 0 ? "You owe" : "Your balance", money(Math.abs(net)))}
-    ${stat("People", String(g.members.length))}</section>
+    ${stat("People", String(activeMembers.length))}</section>
     <div class="grid"><section class="panel"><h2>Group ledger</h2><div class="tabs">
     ${tab("expenses", "Expenses", g.expenses.length)}${tab("payments", "Payments", g.payments.length)}</div>
     ${entries()}</section><aside class="stack"><section class="panel settle"><h2>Settle up</h2>${settlements()}</section>
     <section class="panel"><div class="between"><h2>Balances</h2>${g.owner_id === state.user.id ? button("Add person", "member", "link") : ""}</div>
-    ${g.members.map(memberRow).join("")}</section></aside></div>`;
+    ${activeMembers.map(memberRow).join("")}
+    ${formerWithBalances.map(memberRow).join("")}</section></aside></div>`;
   document.querySelector("#groups").onchange = e => {
     state.tab = "expenses";
     selectGroup(Number(e.target.value)).catch(showLoadError);
@@ -183,11 +187,13 @@ const stat = (label, value) => `<div class="stat"><small>${label}</small><b>${va
 const tab = (key, label, count) => `<button type="button" data-act="tab-${key}" aria-pressed="${state.tab === key}">${label} (${count})</button>`;
 const empty = message => `<p class="empty">${message}</p>`;
 function memberRow(m) {
-  const invite = !m.user_id && state.group.owner_id === state.user.id
+  const invite = m.active && !m.user_id && state.group.owner_id === state.user.id
     ? `<button type="button" class="link" data-act="invite" data-id="${m.id}">Invite</button>` : "";
+  const remove = m.active && state.group.owner_id === state.user.id && m.user_id !== state.user.id
+    ? `<button type="button" class="link" data-act="remove-member" data-id="${m.id}" aria-label="Remove ${esc(m.name)}">Remove</button>` : "";
   const v = m.balance_cents;
   return `<div class="row"><span class="avatar" aria-hidden="true">${esc(m.name.charAt(0).toUpperCase())}</span>
-    <div class="grow"><strong>${esc(m.name)}</strong><small>${m.user_id === state.user.id ? "You" : m.user_id ? "Member" : "Guest"}</small>${invite}</div>
+    <div class="grow"><strong>${esc(m.name)}</strong><small>${!m.active ? "Former member" : m.user_id === state.user.id ? "You" : m.user_id ? "Member" : "Guest"}</small><div class="actions">${invite}${remove}</div></div>
     <small class="value ${v > 0 ? "positive" : v < 0 ? "negative" : ""}">${v > 0 ? "Gets " : v < 0 ? "Owes " : ""}${v ? money(Math.abs(v)) : "Settled"}</small></div>`;
 }
 function entries() {
@@ -241,8 +247,8 @@ function expenseForm(expense) {
   const requestKey = crypto.randomUUID();
   const members = state.group.members;
   const payer = expense?.payer_id ?? myMember().id;
-  const options = members.map(m => `<option value="${m.id}" ${m.id === payer ? "selected" : ""}>${esc(m.name)}</option>`).join("");
-  const splitRows = members.map(m => {
+  const options = members.filter(m => m.active || m.id === payer).map(m => `<option value="${m.id}" ${m.id === payer ? "selected" : ""}>${esc(m.name)}</option>`).join("");
+  const splitRows = members.filter(m => m.active || expense?.shares.some(s => s.member_id === m.id)).map(m => {
     const share = expense?.shares.find(s => s.member_id === m.id);
     return `<div class="split-line"><label><input type="checkbox" name="participant" value="${m.id}" ${!expense || share ? "checked" : ""}> ${esc(m.name)}</label>
       ${priceInput("share-" + m.id, share ? (share.cents / 100).toFixed(2) : "", `class="amount" aria-label="Share for ${esc(m.name)}"`)}</div>`;
@@ -296,14 +302,38 @@ function viewPayment(id) {
   modal("Payment details", `<p>${esc(person(p.sender_id).name)} paid ${esc(person(p.recipient_id).name)} <strong>${money(p.amount_cents)}</strong> on ${dateText(p.date)}.</p>`,
     "Done", () => dialog.close(), `<button class="danger" type="button" data-act="remove-payment" data-id="${id}">Delete</button>`);
 }
+function removeTrip() {
+  const group = state.group;
+  modal("Delete trip?", `<p>Permanently delete <strong>${esc(group.name)}</strong> for everyone? This removes its expenses, payments, balances, and invitations.</p>`,
+    "Delete trip", async () => {
+      await api("/groups/" + group.id, "DELETE");
+      state.tab = "expenses";
+      await saved("Trip deleted", null);
+    }, button("Cancel", "close"));
+}
+
+function removeMember(id) {
+  const member = person(id);
+  modal("Remove from trip?", `<p>Remove <strong>${esc(member.name)}</strong> from ${esc(state.group.name)}?
+    Their past expenses and outstanding balance stay in the ledger. Their trip access and invitations end immediately.</p>`,
+    "Remove person", async () => {
+      await api(groupUrl() + "/members/" + id, "DELETE");
+      await saved("Person removed");
+    }, button("Cancel", "close"));
+}
+
 function confirmRemoval(type, id) {
-  modal("Delete " + type + "?", "<p>This removes the entry from the group ledger and recalculates everyone’s balance.</p>",
+  const isExpense = type === "expense";
+  const record = state.group[isExpense ? "expenses" : "payments"].find(e => e.id === id);
+  const label = isExpense ? record.description : person(record.sender_id).name + " paid " + person(record.recipient_id).name;
+  modal("Delete " + type + "?", `<p>Delete <strong>${esc(label)}</strong> (${money(record.amount_cents)}) from ${esc(state.group.name)}? Everyone’s balance will be recalculated.</p>`,
     "Delete " + type, async () => {
       await api(groupUrl() + "/" + type + "s/" + id, "DELETE");
       await saved("Entry deleted");
     }, button("Cancel", "close"));
 }
 const actions = {
+  "remove-trip": removeTrip, "remove-member": removeMember,
   "forgot": forgotForm, "invite": inviteForm, "cancel-link": cancelLink,
   "signin": () => authPage(false), "register": () => authPage(true), "retry": boot, "signout": signOut,
   "close": () => dialog.close(), "new-group": groupForm, "member": memberForm,

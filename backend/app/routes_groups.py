@@ -21,10 +21,9 @@ def group_access(group_id: int, db: DB, user: Account, write=False):
     # Hold a consistent view across ledger reads and serialize writes per group.
     if db.get_bind().dialect.name == "sqlite":
         db.execute(text("BEGIN IMMEDIATE" if write else "BEGIN"))
-    group = (db.query(Group).join(Member)
-             .filter(Group.id == group_id, Member.user_id == user.id)
+    group = (db.query(Group).filter(Group.id == group_id)
              .with_for_update(read=not write, of=Group).first())
-    if group is None:
+    if group is None or not db.query(Member.id).filter_by(group_id=group_id, user_id=user.id, active=True).first():
         raise HTTPException(404, "Group not found")
     return group
 
@@ -60,7 +59,7 @@ def ledger_data(db, group):
 
 @router.get("")
 def groups(db: DB, user: Account):
-    rows = db.query(Group).join(Member).filter(Member.user_id == user.id).order_by(Group.id)
+    rows = db.query(Group).join(Member).filter(Member.user_id == user.id, Member.active.is_(True)).order_by(Group.id)
     return [group_info(g) for g in rows]
 
 
@@ -82,7 +81,7 @@ def detail(group: Annotated[Group, Depends(read_group)], db: DB):
         splits[s.expense_id].append(dict(member_id=s.member_id, cents=s.cents))
     return {
         **group_info(group),
-        "members": [dict(id=m.id, name=m.name, user_id=m.user_id, balance_cents=net[m.id]) for m in members],
+        "members": [dict(id=m.id, name=m.name, user_id=m.user_id, active=m.active, balance_cents=net[m.id]) for m in members],
         "expenses": [dict(id=e.id, description=e.description, date=e.date, amount_cents=e.amount_cents,
                           payer_id=e.payer_id, split_mode=e.split_mode, shares=splits[e.id]) for e in expenses],
         "payments": [dict(id=p.id, sender_id=p.sender_id, recipient_id=p.recipient_id,
@@ -91,10 +90,36 @@ def detail(group: Annotated[Group, Depends(read_group)], db: DB):
     }
 
 
+def require_owner(group, user):
+    if group.owner_id != user.id:
+        raise HTTPException(403, "Only the group owner can manage this trip")
+
+
+@router.delete("/{group_id}", status_code=204)
+def delete_group(group: Editable, db: DB, user: Account):
+    require_owner(group, user)
+    expenses = db.query(Expense.id).filter_by(group_id=group.id)
+    db.query(Share).filter(Share.expense_id.in_(expenses)).delete(synchronize_session=False)
+    for model in (Payment, Expense, Member):
+        db.query(model).filter_by(group_id=group.id).delete(synchronize_session=False)
+    db.delete(group)
+    db.commit()
+
+
+@router.delete("/{group_id}/members/{member_id}", status_code=204)
+def remove_member(member_id: int, group: Editable, db: DB, user: Account):
+    require_owner(group, user)
+    member = entry(db, Member, group, member_id)
+    if member.user_id == group.owner_id:
+        raise HTTPException(409, "The trip owner must remain a member")
+    member.active = False
+    member.invite_digest = member.invite_expires = None
+    db.commit()
+
+
 @router.post("/{group_id}/members", status_code=201)
 def add_member(data: schemas.MemberCreate, group: Editable, db: DB, user: Account):
-    if user.id != group.owner_id:
-        raise HTTPException(403, "Only the group owner can add people")
+    require_owner(group, user)
     if bool(data.name) == bool(data.email):
         raise HTTPException(422, "Enter either a guest name or a registered email")
     account = None
@@ -102,8 +127,15 @@ def add_member(data: schemas.MemberCreate, group: Editable, db: DB, user: Accoun
         account = db.query(User).filter_by(email=data.email).first()
         if account is None:
             raise HTTPException(404, "Ask this friend to create an account first")
-    member = Member(group_id=group.id, name=account.name if account else data.name,
-                    user_id=account.id if account else None)
+    former = db.query(Member).filter_by(group_id=group.id, active=False)
+    if account:
+        member = former.filter_by(user_id=account.id).first()
+    else:
+        member = former.filter_by(user_id=None, name=data.name).first()
+    if member is None:
+        member = Member(group_id=group.id, name=account.name if account else data.name,
+                        user_id=account.id if account else None)
+    member.active = True
     db.add(member)
     try:
         db.commit()
@@ -114,9 +146,12 @@ def add_member(data: schemas.MemberCreate, group: Editable, db: DB, user: Accoun
 
 
 def save_expense(db, group, data, expense):
-    members = {m.id for m in group_rows(db, Member, group.id)}
-    if data.payer_id not in members:
+    members = {m.id for m in group_rows(db, Member, group.id) if m.active}
+    if data.payer_id not in members and data.payer_id != expense.payer_id:
         raise HTTPException(422, "Choose a payer from this group")
+    # A correction may retain former participants already on this bill.
+    if expense.id is not None:
+        members.update(row.member_id for row in db.query(Share.member_id).filter_by(expense_id=expense.id))
     try:
         mode, amounts = ledger.allocate(data.amount_cents, data.shares, members)
     except ValueError as exc:

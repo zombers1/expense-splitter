@@ -65,3 +65,9 @@ For a hosted instance, configure these environment variables for outbound email:
 | `SMTP_USER`, `SMTP_PASSWORD` | Provider credentials if authentication is required |
 
 Group owners can select **Invite** next to a guest and privately share the generated link. The recipient signs in or creates an account, previews the group and guest name, then accepts. Their account takes over the existing guest membership and its balances. Each link expires after seven days and can be replaced or revoked through the same dialog. A link from the local launcher works on the Mac running the app. For remote friends, create invitations from the deployed HTTPS site.
+
+## Remove people, expenses, or trips
+
+Owners can choose **Remove** beside a person under **Balances**. Removal ends their access, revokes their guest invitation, and excludes them from new bills. Earlier entries keep their names and amounts. Former members with an outstanding balance remain visible for settlement. Adding the same account by email or the same guest by name restores their membership.
+
+Select a bill in **Expenses** to edit it or choose **Delete**. The confirmation identifies the entry and amount. To remove an entire group, the owner can choose **Delete trip** and confirm the trip name shown. This permanently removes the group's ledger for everyone.

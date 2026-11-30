@@ -1,4 +1,4 @@
-from sqlalchemy import BigInteger, Column, Index, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, func
+from sqlalchemy import BigInteger, Boolean, Column, Index, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, func, true
 from app.db import Base
 
 class User(Base):
@@ -28,6 +28,7 @@ class Member(Base):
     __tablename__ = "members"
     __table_args__ = (UniqueConstraint("group_id", "user_id"), UniqueConstraint("group_id", "name"),
                       Index("ix_members_invite", "invite_digest", unique=True))
+    active = Column(Boolean, nullable=False, server_default=true())
     invite_digest = Column(String(64))
     invite_expires = Column(BigInteger)
     id = Column(Integer, primary_key=True)

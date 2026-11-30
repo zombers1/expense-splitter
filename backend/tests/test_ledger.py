@@ -202,3 +202,51 @@ class GroupLedgerTest(unittest.TestCase):
         self.assertEqual(detail["members"][1]["balance_cents"], -1500)
         self.assertEqual(detail["members"][1]["user_id"], self.call("/me", token=friend)["id"])
         self.call(url, "POST", token=owner, expected=404)
+
+    def test_trip_and_member_removal(self):
+        owner = self.account("TourOwner")
+        friend = self.account("TourFriend")
+        group = self.call("/groups", "POST", {"name": "Meadow"}, owner, 201)
+        path = "/groups/" + str(group["id"])
+        other = self.call("/groups", "POST", {"name": "Hill"}, owner, 201)
+        other_path = "/groups/" + str(other["id"])
+        payer = self.call(path, token=owner)["members"][0]["id"]
+        email = {"email": "tourfriend@example.com"}
+        participant = self.call(path + "/members", "POST", email, owner, 201)["id"]
+        guest = self.call(path + "/members", "POST", {"name": "Guest"}, owner, 201)["id"]
+        target = path + "/members/" + str(participant)
+        guest_url = path + "/members/" + str(guest)
+        link = self.call(guest_url + "/invite", "POST", token=owner)
+        bill = dict(description="Train", date="2026-11-30", amount_cents=1200,
+                    payer_id=payer, shares=[{"member_id": participant}])
+        expense = self.call(path + "/expenses", "POST", bill, owner, 201)["id"]
+        self.call(path, "DELETE", token=friend, expected=403)
+        self.call(target, "DELETE", token=friend, expected=403)
+        self.call(path + "/members/" + str(payer), "DELETE", token=owner, expected=409)
+        self.call(other_path + "/members/" + str(participant), "DELETE", token=owner, expected=404)
+        self.call(guest_url, "DELETE", token=owner, expected=204)
+        self.call("/invitations/accept", "POST", link, friend, 410)
+        self.call(guest_url + "/invite", "POST", token=owner, expected=404)
+        self.call(target, "DELETE", token=owner, expected=204)
+        self.assertEqual(self.call("/groups", token=friend), [])
+        self.call(path, token=friend, expected=404)
+        self.call(path + "/expenses", "POST", bill, friend, 404)
+        self.call(path + "/expenses", "POST", bill, owner, 422)
+        view = self.call(path, token=owner)
+        former = next(m for m in view["members"] if m["id"] == participant)
+        self.assertFalse(former["active"])
+        self.assertEqual(former["balance_cents"], -1200)
+        self.call(path + "/expenses/" + str(expense), "PUT", {**bill, "amount_cents": 1000}, owner)
+        payment = self.call(path + "/payments", "POST", dict(sender_id=participant,
+                            recipient_id=payer, amount_cents=400), owner, 201)["id"]
+        self.assertEqual(self.call(path + "/members", "POST", email, owner, 201)["id"], participant)
+        self.assertEqual(self.call(path, token=friend)["id"], group["id"])
+        self.call(path, "DELETE", token=owner, expected=204)
+        self.call(path, token=friend, expected=404)
+        self.assertEqual(self.call("/groups", token=owner), [other])
+        with sqlite3.connect(self.db_path) as db:
+            for table in ("members", "expenses", "payments"):
+                self.assertEqual(db.execute("SELECT COUNT(*) FROM " + table + " WHERE group_id=?",
+                                            (group["id"],)).fetchone()[0], 0)
+            self.assertIsNone(db.execute("SELECT 1 FROM shares WHERE expense_id=?", (expense,)).fetchone())
+            self.assertIsNone(db.execute("SELECT 1 FROM payments WHERE id=?", (payment,)).fetchone())
