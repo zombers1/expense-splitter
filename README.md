@@ -1,14 +1,16 @@
 # Evenly
 
-A shared expense tracker for trips, households, and dinners. Pick who paid, choose who shared the bill, and see exactly what each person owes after repayments.
+Evenly helps friends split bills for trips, households, and dinners. Record who paid, choose who shared each bill, and see what everyone owes after repayments.
 
-[Run locally](#run-locally) · [Tour the ledger](docs/ledger.md) · [Host the app](docs/setup.md#host-the-app) · [Run the tests](docs/setup.md#run-the-tests)
+[Open Evenly](https://expense-splitter-ybmu.onrender.com/) · [Run locally](#run-locally) · [Tour the ledger](docs/ledger.md) · [Host the app](docs/setup.md#host-the-app) · [Run the tests](docs/setup.md#run-the-tests)
 
-![A trip ledger showing four expenses totaling $396.30, with Sam and Jo owing Maya a combined $120.](docs/images/trip-ledger.png)
+[![Evenly’s sign-in page showing a $72.30 dinner split three ways at $24.10 each.](docs/images/evenly-landing.jpg)](https://expense-splitter-ybmu.onrender.com/)
 
 ## A weekend in Portland
 
 Maya covers the cabin and train tickets, Sam buys groceries, and Jo pays for dinner. Their four bills total **$396.30**, split equally three ways. Sam’s share is **$132.10**. After paying **$45.30** for groceries and sending Maya **$20**, Sam still owes **$66.80**. Select any balance in the app to see that arithmetic.
+
+![The Portland trip ledger showing four expenses totaling $396.30, with Sam and Jo owing Maya a combined $120.](docs/images/trip-ledger.png)
 
 | When you need to… | What you can do |
 | --- | --- |
