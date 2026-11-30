@@ -1,0 +1,313 @@
+const app = document.querySelector("#app");
+const account = document.querySelector("#account");
+const dialog = document.querySelector("#dialog");
+const notice = document.querySelector("#notice");
+const state = { user: null, groups: [], group: null, tab: "expenses" };
+let loadVersion = 0;
+let noticeTimer;
+
+const esc = value => String(value).replace(/[&<>"']/g, c => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+})[c]);
+const money = cents => new Intl.NumberFormat(undefined, {
+  style: "currency", currency: state.group.currency
+}).format(cents / 100);
+const person = id => state.group.members.find(m => m.id === id);
+const myMember = () => state.group.members.find(m => m.user_id === state.user.id);
+const dateText = iso => new Date(iso + "T12:00:00").toLocaleDateString(undefined, {
+  month: "short", day: "numeric", year: "numeric"
+});
+const today = () => {
+  const now = new Date();
+  return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, "0"), String(now.getDate()).padStart(2, "0")].join("-");
+};
+function toCents(value) {
+  if (!/^\d+(\.\d{1,2})?$/.test(value)) throw new Error("Enter a positive amount with up to two decimal places.");
+  const [units, fraction = ""] = value.split(".");
+  const cents = Number(units) * 100 + Number(fraction.padEnd(2, "0"));
+  if (cents < 1 || cents > 999999999) throw new Error("Enter an amount between 0.01 and 9,999,999.99.");
+  return cents;
+}
+const priceInput = (name, value = "", extra = "") =>
+  `<input type="number" inputmode="decimal" min="0.01" max="9999999.99" step="0.01" name="${name}" value="${value}" ${extra}>`;
+const field = (label, input) => `<label class="field">${label}${input}</label>`;
+const button = (label, action, cls = "secondary") =>
+  `<button type="button" class="${cls}" data-act="${action}">${label}</button>`;
+const errorBox = '<p class="error" role="alert"></p>';
+const groupUrl = () => "/groups/" + state.group.id;
+
+function notify(message) {
+  notice.textContent = message;
+  clearTimeout(noticeTimer);
+  noticeTimer = setTimeout(() => { notice.textContent = ""; }, 3500);
+}
+
+async function api(path, method = "GET", data, requestKey) {
+  const headers = {};
+  if (requestKey) headers["Idempotency-Key"] = requestKey;
+  const token = sessionStorage.getItem("expense-token");
+  if (token) headers.Authorization = "Bearer " + token;
+  let body;
+  if (data instanceof URLSearchParams) body = data;
+  else if (data !== undefined) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(data);
+  }
+  const response = await fetch(path, { method, headers, body });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    if (response.status === 401 && token && path !== "/auth/login") {
+      signOut();
+      notify("Your session expired. Sign in again.");
+    }
+    const detail = payload.detail;
+    throw new Error(Array.isArray(detail) ? detail.map(e => e.loc.slice(1).join(" ") + " " + e.msg).join(". ")
+      : detail || "Something went wrong. Please try again.");
+  }
+  return response.status === 204 ? null : response.json();
+}
+
+function bindForm(form, submit) {
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const save = form.querySelector('[type="submit"]');
+    if (save.disabled) return;
+    save.disabled = true;
+    const error = form.querySelector(".error");
+    error.textContent = "";
+    try { await submit(new FormData(form)); }
+    catch (err) { error.textContent = err.message; }
+    finally { save.disabled = false; }
+  };
+}
+
+function modal(title, fields, submitLabel, submit, actions = "") {
+  dialog.innerHTML = `<div class="dialog-head"><h2 id="dialog-title">${title}</h2>
+    ${button("×", "close", "close")}</div><form>${fields}${errorBox}
+    <div class="actions end">${actions}<button class="btn" type="submit">${submitLabel}</button></div></form>`;
+  dialog.querySelector(".close").setAttribute("aria-label", "Close dialog");
+  if (!dialog.open) dialog.showModal();
+  bindForm(dialog.querySelector("form"), submit);
+}
+function signOut() {
+  loadVersion++;
+  sessionStorage.removeItem("expense-token");
+  state.user = state.group = null;
+  state.groups = [];
+  state.tab = "expenses";
+  if (dialog.open) dialog.close();
+  authPage(false);
+}
+function authPage(register) {
+  account.innerHTML = "";
+  app.innerHTML = `<div class="account-page"><section class="pitch"><h1>Shared expenses,<br>down to the cent.</h1>
+    <p class="intro">Keep a group ledger, split each bill, and see who owes whom.</p>
+    <div class="receipt-wrap"><div class="receipt"><strong>DINNER FOR THREE</strong>
+    <div class="between"><span>Shared bill</span><span>$72.30</span></div>
+    <div class="between total"><span>Each person pays</span><b>$24.10</b></div></div></div></section>
+    <section class="panel"><h2 class="form-head">${register ? "Create your account" : "Sign in to your groups"}</h2>
+    <form>${register ? field("Display name", '<input name="name" autocomplete="nickname" maxlength="120" required>') : ""}
+    ${field("Email", '<input name="email" type="email" autocomplete="email" required>')}
+    ${field("Password", `<input name="password" type="password" autocomplete="${register ? "new-password" : "current-password"}" ${register ? 'minlength="8" maxlength="256" placeholder="At least 8 characters"' : ""} required>`)}
+    ${errorBox}<button class="btn" type="submit">${register ? "Create account" : "Sign in"}</button></form>
+    <p class="form-foot">${register ? "Already have an account?" : "New here?"}
+    ${button(register ? "Sign in" : "Create an account", register ? "signin" : "register", "link")}</p></section></div>`;
+  bindForm(app.querySelector("form"), async values => {
+    const email = values.get("email").trim(), password = values.get("password");
+    if (register) await api("/auth/register", "POST", { name: values.get("name"), email, password });
+    const token = await api("/auth/login", "POST", new URLSearchParams({ username: email, password }));
+    sessionStorage.setItem("expense-token", token.access_token);
+    await boot();
+  });
+}
+
+async function boot() {
+  if (!sessionStorage.getItem("expense-token")) return authPage(false);
+  try {
+    state.user = await api("/me");
+    await loadGroups();
+  } catch (err) { showLoadError(err); }
+}
+function showLoadError(err) {
+  if (!sessionStorage.getItem("expense-token")) return;
+  app.innerHTML = `<section class="panel stack"><h2>Couldn’t load your ledger</h2><p>${esc(err.message)}</p>
+    <div>${button("Try again", "retry")}</div></section>`;
+}
+async function loadGroups(preferred = state.group?.id) {
+  const version = ++loadVersion;
+  const groups = await api("/groups");
+  if (version !== loadVersion) return;
+  state.groups = groups;
+  const selected = groups.find(g => g.id === preferred) || groups[0];
+  if (selected) return selectGroup(selected.id);
+  state.group = null;
+  dashboard();
+}
+async function selectGroup(id) {
+  const version = ++loadVersion;
+  const group = await api("/groups/" + id);
+  if (version !== loadVersion) return;
+  state.group = group;
+  dashboard();
+}
+function dashboard() {
+  account.innerHTML = `<span>${esc(state.user.name)}</span>${button("Sign out", "signout", "link")}`;
+  const g = state.group;
+  if (!g) {
+    app.innerHTML = `<section class="panel empty-group"><h1>Your groups</h1><p>Create a group for a trip, a household, or a shared meal.</p>${button("Create a group", "new-group", "btn")}</section>`;
+    return;
+  }
+  const net = myMember().balance_cents;
+  const options = state.groups.map(x => `<option value="${x.id}" ${x.id === g.id ? "selected" : ""}>${esc(x.name)}</option>`).join("");
+  app.innerHTML = `<div class="between"><label class="actions">Group <select id="groups" class="group-picker">${options}</select></label>
+    ${button("New group", "new-group", "link")}</div>
+    <div class="titlebar"><h1>${esc(g.name)}</h1>${button("＋ Add expense", "new-expense", "btn")}</div>
+    <section class="summary" aria-label="Group totals">
+    ${stat("Group spending", money(g.expenses.reduce((sum,e) => sum + e.amount_cents, 0)))}
+    ${stat(net > 0 ? "You’re owed" : net < 0 ? "You owe" : "Your balance", money(Math.abs(net)))}
+    ${stat("People", String(g.members.length))}</section>
+    <div class="grid"><section class="panel"><h2>Group ledger</h2><div class="tabs">
+    ${tab("expenses", "Expenses", g.expenses.length)}${tab("payments", "Payments", g.payments.length)}</div>
+    ${entries()}</section><aside class="stack"><section class="panel settle"><h2>Settle up</h2>${settlements()}</section>
+    <section class="panel"><div class="between"><h2>Balances</h2>${g.owner_id === state.user.id ? button("Add person", "member", "link") : ""}</div>
+    ${g.members.map(memberRow).join("")}</section></aside></div>`;
+  document.querySelector("#groups").onchange = e => {
+    state.tab = "expenses";
+    selectGroup(Number(e.target.value)).catch(showLoadError);
+  };
+}
+const stat = (label, value) => `<div class="stat"><small>${label}</small><b>${value}</b></div>`;
+const tab = (key, label, count) => `<button type="button" data-act="tab-${key}" aria-pressed="${state.tab === key}">${label} (${count})</button>`;
+const empty = message => `<p class="empty">${message}</p>`;
+function memberRow(m) {
+  const v = m.balance_cents;
+  return `<div class="row"><span class="avatar" aria-hidden="true">${esc(m.name.charAt(0).toUpperCase())}</span>
+    <div class="grow"><strong>${esc(m.name)}</strong><small>${m.user_id === state.user.id ? "You" : m.user_id ? "Member" : "Guest"}</small></div>
+    <small class="value ${v > 0 ? "positive" : v < 0 ? "negative" : ""}">${v > 0 ? "Gets " : v < 0 ? "Owes " : ""}${v ? money(Math.abs(v)) : "Settled"}</small></div>`;
+}
+function entries() {
+  const expenses = state.tab === "expenses";
+  const rows = [...state.group[state.tab]].sort((a,b) => b.date.localeCompare(a.date) || b.id - a.id);
+  if (!rows.length) return empty(expenses ? "Add the first expense to start your ledger." : "Recorded repayments will appear here.");
+  return rows.map(e => {
+    const label = expenses ? e.description : person(e.sender_id).name + " paid " + person(e.recipient_id).name;
+    const info = expenses ? person(e.payer_id).name + " paid · " : "";
+    return `<button class="row row-btn" type="button" data-act="${expenses ? "edit-expense" : "view-payment"}" data-id="${e.id}">
+      <span class="grow"><strong>${esc(label)}</strong><small>${esc(info)}${dateText(e.date)}</small></span><b class="value">${money(e.amount_cents)}</b></button>`;
+  }).join("");
+}
+function settlements() {
+  if (!state.group.suggestions.length) return empty("Everyone is settled up.");
+  return state.group.suggestions.map((s,i) => `<div class="row"><div class="grow"><strong>${esc(person(s.sender_id).name)} owes ${esc(person(s.recipient_id).name)}</strong>
+    <small>${money(s.amount_cents)}</small></div><button type="button" class="secondary" data-act="pay" data-id="${i}">Record</button></div>`).join("");
+}
+async function saved(message, groupId = state.group?.id) {
+  dialog.close();
+  notify(message);
+  try { await loadGroups(groupId); } catch (err) { showLoadError(err); }
+}
+function groupForm() {
+  const currencies = ["USD","EUR","GBP","CAD","AUD"].map(c => `<option>${c}</option>`).join("");
+  modal("Create a group", field("Group name", '<input name="name" placeholder="Weekend in Portland" maxlength="120" required>') +
+    field("Group currency", `<select name="currency">${currencies}</select>`), "Create group", async data => {
+      const g = await api("/groups", "POST", Object.fromEntries(data));
+      state.tab = "expenses";
+      await saved("Group created", g.id);
+    });
+}
+function memberForm() {
+  modal("Add a person", field("Add as", '<select name="kind"><option value="guest">Guest · tracked by this group</option><option value="account">Account · can open this group</option></select>') +
+    '<div id="member-field"></div>', "Add person", async data => {
+      const guest = data.get("kind") === "guest";
+      await api(groupUrl() + "/members", "POST", { [guest ? "name" : "email"]: data.get("identity") });
+      await saved("Person added");
+    });
+  const kind = dialog.querySelector('[name="kind"]');
+  function renderField() {
+    const guest = kind.value === "guest";
+    dialog.querySelector("#member-field").innerHTML = field(guest ? "Guest name" : "Registered email",
+      `<input name="identity" type="${guest ? "text" : "email"}" maxlength="${guest ? 120 : 255}" required>`);
+  }
+  kind.onchange = renderField;
+  renderField();
+}
+
+function expenseForm(expense) {
+  const requestKey = crypto.randomUUID();
+  const members = state.group.members;
+  const payer = expense?.payer_id ?? myMember().id;
+  const options = members.map(m => `<option value="${m.id}" ${m.id === payer ? "selected" : ""}>${esc(m.name)}</option>`).join("");
+  const splitRows = members.map(m => {
+    const share = expense?.shares.find(s => s.member_id === m.id);
+    return `<div class="split-line"><label><input type="checkbox" name="participant" value="${m.id}" ${!expense || share ? "checked" : ""}> ${esc(m.name)}</label>
+      ${priceInput("share-" + m.id, share ? (share.cents / 100).toFixed(2) : "", `class="amount" aria-label="Share for ${esc(m.name)}"`)}</div>`;
+  }).join("");
+  const fields = field("Description", `<input name="description" maxlength="120" value="${esc(expense?.description ?? "")}" placeholder="Dinner at the market" required>`) +
+    `<div class="pair">${field("Amount (" + state.group.currency + ")", priceInput("amount", expense ? (expense.amount_cents/100).toFixed(2) : "", "required"))}
+    ${field("Date", `<input type="date" name="date" value="${expense?.date ?? today()}" required>`)}</div>` +
+    field("Paid by", `<select name="payer">${options}</select>`) +
+    field("Split", `<select name="mode"><option value="equal">Equally</option><option value="exact" ${expense?.split_mode === "exact" ? "selected" : ""}>Exact amounts</option></select>`) +
+    `<fieldset><legend>Split between</legend>${splitRows}</fieldset>`;
+  modal(expense ? "Edit expense" : "Add expense", fields, expense ? "Save changes" : "Add expense", async data => {
+    const exact = data.get("mode") === "exact";
+    const shares = data.getAll("participant").map(id => ({
+      member_id: Number(id), ...(exact ? { cents: toCents(data.get("share-" + id)) } : {})
+    }));
+    if (!shares.length) throw new Error("Choose at least one participant.");
+    const amount = toCents(data.get("amount"));
+    if (exact && shares.reduce((sum,s) => sum + s.cents, 0) !== amount) throw new Error("Custom shares must add up to the total.");
+    await api(groupUrl() + "/expenses" + (expense ? "/" + expense.id : ""), expense ? "PUT" : "POST", {
+      description: data.get("description"), date: data.get("date"), amount_cents: amount, payer_id: Number(data.get("payer")), shares
+    }, expense ? undefined : requestKey);
+    state.tab = "expenses";
+    await saved(expense ? "Expense updated" : "Expense added");
+  }, expense ? `<button class="danger" type="button" data-act="remove-expense" data-id="${expense.id}">Delete</button>` : "");
+  function splitInputs() {
+    const exact = dialog.querySelector('[name="mode"]').value === "exact";
+    dialog.querySelectorAll(".split-line").forEach(row => {
+      const amount = row.querySelector(".amount");
+      amount.hidden = !exact;
+      amount.disabled = !exact || !row.querySelector("[type=checkbox]").checked;
+      amount.required = !amount.disabled;
+    });
+  }
+  dialog.querySelector("form").onchange = splitInputs;
+  splitInputs();
+}
+function paymentForm(index) {
+  const requestKey = crypto.randomUUID();
+  const s = state.group.suggestions[index];
+  modal("Record a payment", `<p>Record how much ${esc(person(s.sender_id).name)} has paid ${esc(person(s.recipient_id).name)}.</p>` +
+    field("Amount (" + state.group.currency + ")", priceInput("amount", (s.amount_cents / 100).toFixed(2), "required")), "Record payment", async data => {
+      const cents = toCents(data.get("amount"));
+      if (cents > s.amount_cents) throw new Error("Amount exceeds this suggested payment.");
+      await api(groupUrl() + "/payments", "POST", { ...s, amount_cents: cents }, requestKey);
+      state.tab = "payments";
+      await saved("Payment recorded");
+    });
+}
+function viewPayment(id) {
+  const p = state.group.payments.find(p => p.id === id);
+  modal("Payment details", `<p>${esc(person(p.sender_id).name)} paid ${esc(person(p.recipient_id).name)} <strong>${money(p.amount_cents)}</strong> on ${dateText(p.date)}.</p>`,
+    "Done", () => dialog.close(), `<button class="danger" type="button" data-act="remove-payment" data-id="${id}">Delete</button>`);
+}
+function confirmRemoval(type, id) {
+  modal("Delete " + type + "?", "<p>This removes the entry from the group ledger and recalculates everyone’s balance.</p>",
+    "Delete " + type, async () => {
+      await api(groupUrl() + "/" + type + "s/" + id, "DELETE");
+      await saved("Entry deleted");
+    }, button("Cancel", "close"));
+}
+const actions = {
+  "signin": () => authPage(false), "register": () => authPage(true), "retry": boot, "signout": signOut,
+  "close": () => dialog.close(), "new-group": groupForm, "member": memberForm,
+  "new-expense": () => expenseForm(null), "edit-expense": id => expenseForm(state.group.expenses.find(e => e.id === id)),
+  "pay": paymentForm, "view-payment": viewPayment, "remove-payment": id => confirmRemoval("payment", id),
+  "remove-expense": id => confirmRemoval("expense", id), "tab-expenses": () => { state.tab = "expenses"; dashboard(); },
+  "tab-payments": () => { state.tab = "payments"; dashboard(); }
+};
+document.addEventListener("click", event => {
+  const target = event.target.closest("button[data-act]");
+  if (target) actions[target.dataset.act]?.(Number(target.dataset.id));
+});
+boot();

@@ -1,10 +1,13 @@
+from pathlib import Path
+
 from fastapi import FastAPI, Depends
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app import schemas
-from app.routes_auth import register_user
+from fastapi.staticfiles import StaticFiles
+from app.routes_groups import router as groups_router
 
 from fastapi.security import OAuth2PasswordRequestForm
 from app.routes_auth import register_user, login_user
@@ -12,7 +15,8 @@ from app.routes_auth import register_user, login_user
 from app.security import get_current_user
 from app import models
 
-app = FastAPI()
+app = FastAPI(title="Expense Splitter")
+app.include_router(groups_router)
 
 @app.get("/health")
 def health():
@@ -34,3 +38,5 @@ def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get
 @app.get("/me", response_model=schemas.UserOut)
 def me(current_user: models.User = Depends(get_current_user)):
     return current_user
+
+app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="web")

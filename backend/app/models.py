@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime, func
+from sqlalchemy import Column, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, func
 from app.db import Base
 
 class User(Base):
@@ -10,4 +10,52 @@ class User(Base):
     password_hash = Column(String(255), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
-    
+
+
+class Group(Base):
+    __tablename__ = "groups"
+    id = Column(Integer, primary_key=True)
+    name = Column(String(120), nullable=False)
+    currency = Column(String(3), nullable=False)
+    owner_id = Column(ForeignKey("users.id"), nullable=False)
+
+
+class Member(Base):
+    __tablename__ = "members"
+    __table_args__ = (UniqueConstraint("group_id", "user_id"), UniqueConstraint("group_id", "name"))
+    id = Column(Integer, primary_key=True)
+    group_id = Column(ForeignKey("groups.id"), nullable=False, index=True)
+    user_id = Column(ForeignKey("users.id"))
+    name = Column(String(120), nullable=False)
+
+
+class Expense(Base):
+    __tablename__ = "expenses"
+    __table_args__ = (UniqueConstraint("group_id", "request_key"),)
+    request_key = Column(String(36))
+    id = Column(Integer, primary_key=True)
+    group_id = Column(ForeignKey("groups.id"), nullable=False, index=True)
+    description = Column(String(120), nullable=False)
+    date = Column(Date, nullable=False)
+    amount_cents = Column(Integer, nullable=False)
+    payer_id = Column(ForeignKey("members.id"), nullable=False)
+    split_mode = Column(String(8), nullable=False)
+
+
+class Share(Base):
+    __tablename__ = "shares"
+    expense_id = Column(ForeignKey("expenses.id"), primary_key=True)
+    member_id = Column(ForeignKey("members.id"), primary_key=True)
+    cents = Column(Integer, nullable=False)
+
+
+class Payment(Base):
+    __tablename__ = "payments"
+    __table_args__ = (UniqueConstraint("group_id", "request_key"),)
+    request_key = Column(String(36))
+    id = Column(Integer, primary_key=True)
+    group_id = Column(ForeignKey("groups.id"), nullable=False, index=True)
+    sender_id = Column(ForeignKey("members.id"), nullable=False)
+    recipient_id = Column(ForeignKey("members.id"), nullable=False)
+    amount_cents = Column(Integer, nullable=False)
+    date = Column(Date, nullable=False)

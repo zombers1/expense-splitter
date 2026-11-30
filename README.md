@@ -1,2 +1,52 @@
-# expense-splitter
-A program that splits expenses between friends in groups.
+# Expense Splitter
+
+A shared ledger for trips, households, and meals. Create a group, enter a bill, choose who paid and who participated, and record repayments as friends settle up.
+
+## Run locally
+
+From the repository root, with Python 3.12 or newer:
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r backend/requirements.txt
+python backend/run_local.py
+```
+
+On Windows, use `py -3.12 -m venv .venv` and activate with `.venv\Scripts\Activate.ps1` in PowerShell.
+
+Open [Expense Splitter](http://127.0.0.1:8000) and create an account. The launcher applies migrations and keeps the SQLite database and session signing key in the ignored `backend/.local/` directory. Restarting the launcher preserves your ledger. Use the `PORT` environment variable to select a different port.
+
+## Use a group
+
+1. Create a group and choose its currency. Each group keeps a separate ledger.
+2. Add a friend by registered email to give them access, or add a named guest to track their share. A guest is a ledger entry and has no login. The group owner manages membership.
+3. Add an expense, choose a payer, and select participants. An equal split assigns leftover cents in the order people joined. For an exact split, enter each selected person’s share. The total must match the bill.
+4. Check balances and suggested repayments. Once money changes hands, choose **Record** and enter the amount paid. Partial repayments update the outstanding balances. The app records payments made elsewhere.
+5. Select an expense to change or delete it. To undo a repayment, select it in the Payments tab and delete it. Group account members can maintain the shared ledger.
+
+## PostgreSQL and the API
+
+The existing PostgreSQL workflow and authentication endpoints are supported. With the virtual environment active, start the database from the repo root:
+
+```sh
+docker compose up -d db
+cd backend
+export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
+python -m alembic upgrade head
+python -m uvicorn app.main:app
+```
+
+The default connection uses the local PostgreSQL database configured in `docker-compose.yml`. Set `DATABASE_URL` to use another database. Supply a persistent `SECRET_KEY` across workers and restarts to keep sessions valid. Upgrading from the original hardcoded signing key requires signing in again. Both startup methods serve the web interface at `/` and the [interactive API documentation at /docs](http://127.0.0.1:8000/docs).
+
+Expense and payment creation accept an optional UUID in the `Idempotency-Key` header. Reuse a key when retrying the same entry. The web interface does this automatically.
+
+## Verify
+
+From the repo root with the virtual environment active:
+
+```sh
+python -m unittest discover -s backend/tests -v
+```
+
+The tests migrate an isolated database and exercise the HTTP API, including existing account preservation, group permissions, split validation, concurrent retries, partial payments, and corrections.
