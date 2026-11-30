@@ -19,7 +19,7 @@ from uuid import uuid4
 BACKEND = Path(__file__).resolve().parents[1]
 
 
-class GroupLedgerTest(unittest.TestCase):
+class LedgerServerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         temp = tempfile.TemporaryDirectory()
@@ -87,6 +87,41 @@ class GroupLedgerTest(unittest.TestCase):
         form = parse.urlencode(dict(username=email, password="test-password"))
         return self.call("/auth/login", "POST", form)["access_token"]
 
+
+class AuthProtectionTest(LedgerServerTest):
+    def test_browser_policy(self):
+        for path in ("/", "/index.html", "/app.js"):
+            with self.subTest(path=path), request.urlopen(self.url + path) as response:
+                policy = response.headers["Content-Security-Policy"]
+                self.assertIn("script-src 'self'", policy)
+                self.assertIn("frame-ancestors 'none'", policy)
+                self.assertNotIn("unsafe-inline", policy)
+        with request.urlopen(self.url + "/docs") as response:
+            self.assertIn("Swagger", response.read().decode())
+
+    def test_login_limit_is_scoped_to_account(self):
+        self.account("LoginTester")
+        form = parse.urlencode(dict(username="logintester@example.com", password="incorrect"))
+        for _ in range(8):
+            self.call("/auth/login", "POST", form, expected=401)
+        self.call("/auth/login", "POST", form, expected=429)
+        self.account("Unaffected")
+
+
+class SignupProtectionTest(LedgerServerTest):
+    def test_signup_limit_runs_before_validation(self):
+        for _ in range(20):
+            self.call("/auth/register", "POST", {}, expected=422)
+        req = request.Request(self.url + "/auth/register", data=b"{}",
+                              headers={"Content-Type": "application/json"})
+        with self.assertRaises(error.HTTPError) as rejected:
+            request.urlopen(req)
+        with rejected.exception as response:
+            self.assertEqual(response.status, 429)
+            self.assertGreater(int(response.headers["Retry-After"]), 0)
+
+
+class GroupLedgerTest(LedgerServerTest):
     def test_end_to_end(self):
         owner = self.account("Ali")
         friend = self.account("Beth")

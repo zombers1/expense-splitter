@@ -42,6 +42,8 @@ One Python web service serves the UI and API. A separate PostgreSQL database kee
 
 Share the web service’s public HTTPS URL. A new hosted database starts empty. Local SQLite accounts and trips stay on the original machine until migrated separately. To check persistence, create a test trip, redeploy the web service, and open the same trip again. Keep database backups for trips you want to preserve.
 
+The single web worker allows 20 signup attempts per network address every 10 minutes and 60 login attempts per address every 5 minutes. Each account also has an 8-attempt login limit over 5 minutes, cleared by a successful login. A limited request returns HTTP 429 and a `Retry-After` header in seconds. Counters live in memory and reset when the worker restarts.
+
 ## Email and password recovery
 
 On the sign-in screen, choose **Forgot password?**. Each reset link expires after 30 minutes, works once, and invalidates existing sessions when used. By default the local launcher saves messages in `backend/.local/mail/`. Open the newest `.eml` for your address on the same machine. On macOS, use **Finder → Go → Go to Folder** to open the hidden directory.
