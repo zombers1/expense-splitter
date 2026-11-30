@@ -105,11 +105,12 @@ function authPage(register) {
     <div class="receipt-wrap"><div class="receipt"><strong>DINNER FOR THREE</strong>
     <div class="between"><span>Shared bill</span><span>$72.30</span></div>
     <div class="between total"><span>Each person pays</span><b>$24.10</b></div></div></div></section>
-    <section class="panel"><h2 class="form-head">${register ? "Create your account" : "Sign in to your groups"}</h2>
+    <section class="panel">${sessionStorage.getItem("expense-invite") ? "<p>Sign in or create an account to accept your guest invitation.</p>" : ""}<h2 class="form-head">${register ? "Create your account" : "Sign in to your groups"}</h2>
     <form>${register ? field("Display name", '<input name="name" autocomplete="nickname" maxlength="120" required>') : ""}
     ${field("Email", '<input name="email" type="email" autocomplete="email" required>')}
     ${field("Password", `<input name="password" type="password" autocomplete="${register ? "new-password" : "current-password"}" ${register ? 'minlength="8" maxlength="256" placeholder="At least 8 characters"' : ""} required>`)}
     ${errorBox}<button class="btn" type="submit">${register ? "Create account" : "Sign in"}</button></form>
+    ${register ? "" : '<p class="form-foot">' + button("Forgot password?", "forgot", "link") + '</p>'}
     <p class="form-foot">${register ? "Already have an account?" : "New here?"}
     ${button(register ? "Sign in" : "Create an account", register ? "signin" : "register", "link")}</p></section></div>`;
   bindForm(app.querySelector("form"), async values => {
@@ -122,9 +123,11 @@ function authPage(register) {
 }
 
 async function boot() {
+  if (sessionStorage.getItem("expense-reset")) return resetPage();
   if (!sessionStorage.getItem("expense-token")) return authPage(false);
   try {
     state.user = await api("/me");
+    if (sessionStorage.getItem("expense-invite")) return await invitePage();
     await loadGroups();
   } catch (err) { showLoadError(err); }
 }
@@ -180,9 +183,11 @@ const stat = (label, value) => `<div class="stat"><small>${label}</small><b>${va
 const tab = (key, label, count) => `<button type="button" data-act="tab-${key}" aria-pressed="${state.tab === key}">${label} (${count})</button>`;
 const empty = message => `<p class="empty">${message}</p>`;
 function memberRow(m) {
+  const invite = !m.user_id && state.group.owner_id === state.user.id
+    ? `<button type="button" class="link" data-act="invite" data-id="${m.id}">Invite</button>` : "";
   const v = m.balance_cents;
   return `<div class="row"><span class="avatar" aria-hidden="true">${esc(m.name.charAt(0).toUpperCase())}</span>
-    <div class="grow"><strong>${esc(m.name)}</strong><small>${m.user_id === state.user.id ? "You" : m.user_id ? "Member" : "Guest"}</small></div>
+    <div class="grow"><strong>${esc(m.name)}</strong><small>${m.user_id === state.user.id ? "You" : m.user_id ? "Member" : "Guest"}</small>${invite}</div>
     <small class="value ${v > 0 ? "positive" : v < 0 ? "negative" : ""}">${v > 0 ? "Gets " : v < 0 ? "Owes " : ""}${v ? money(Math.abs(v)) : "Settled"}</small></div>`;
 }
 function entries() {
@@ -299,6 +304,7 @@ function confirmRemoval(type, id) {
     }, button("Cancel", "close"));
 }
 const actions = {
+  "forgot": forgotForm, "invite": inviteForm, "cancel-link": cancelLink,
   "signin": () => authPage(false), "register": () => authPage(true), "retry": boot, "signout": signOut,
   "close": () => dialog.close(), "new-group": groupForm, "member": memberForm,
   "new-expense": () => expenseForm(null), "edit-expense": id => expenseForm(state.group.expenses.find(e => e.id === id)),
@@ -310,4 +316,97 @@ document.addEventListener("click", event => {
   const target = event.target.closest("button[data-act]");
   if (target) actions[target.dataset.act]?.(Number(target.dataset.id));
 });
-boot();
+function forgotForm() {
+  modal("Reset your password", field("Account email", '<input name="email" type="email" autocomplete="email" required>'),
+    "Request reset link", async data => {
+      const result = await api("/auth/password-reset/request", "POST", {email: data.get("email").trim()});
+      const message = result.delivery === "local"
+        ? "For a registered address, the local app saves the reset message in backend/.local/mail on this Mac."
+        : "If your email is registered, a reset link will arrive in your inbox.";
+      modal("Reset link requested", `<p>${message}</p>`, "Done", () => dialog.close());
+    });
+}
+
+function resetPage() {
+  account.innerHTML = "";
+  app.innerHTML = `<section class="panel empty-group"><h2 class="form-head">Choose a new password</h2>
+    <form>${field("New password", '<input type="password" name="password" minlength="8" maxlength="256" autocomplete="new-password" required>')}
+    ${errorBox}<button type="submit" class="btn">Save password</button></form>
+    <p class="form-foot">${button("Back to sign in", "cancel-link", "link")}</p></section>`;
+  bindForm(app.querySelector("form"), async data => {
+    await api("/auth/password-reset/confirm", "POST", {token: sessionStorage.getItem("expense-reset"), password: data.get("password")});
+    sessionStorage.removeItem("expense-reset");
+    signOut();
+    notify("Password updated. Sign in with your new password.");
+  });
+}
+
+function inviteForm(id) {
+  const url = groupUrl() + "/members/" + id + "/invite";
+  modal("Invite " + esc(person(id).name), "<p>Send this link privately to your guest. Whoever accepts it can access the group and take over this guest’s balance. Links expire after seven days. Creating a new link replaces the previous one.</p>",
+    "Create link", async () => {
+      const {token} = await api(url, "POST");
+      const link = new URL("/", location.origin);
+      link.hash = new URLSearchParams({invite: token});
+      modal("Share guest invitation", field("Invitation link", `<input name="link" readonly value="${esc(link.href)}">`) +
+        "<p>Select and copy the link to send it to your guest.</p>", "Done", () => dialog.close());
+      dialog.querySelector('[name="link"]').select();
+    }, button("Revoke existing link", "revoke-invite", "quiet"));
+  dialog.querySelector('[data-act="revoke-invite"]').onclick = async event => {
+    event.currentTarget.disabled = true;
+    try {
+      await api(url, "DELETE");
+      dialog.close();
+      notify("Invitation revoked");
+    } catch (err) {
+      dialog.querySelector(".error").textContent = err.message;
+      dialog.querySelector('[data-act="revoke-invite"]').disabled = false;
+    }
+  };
+}
+
+async function invitePage() {
+  const token = sessionStorage.getItem("expense-invite");
+  account.innerHTML = `<span>${esc(state.user.email)}</span>${button("Switch account", "signout", "link")}`;
+  let preview;
+  try {
+    preview = await api("/invitations/preview", "POST", {token});
+  } catch (err) {
+    if (!state.user) return;
+    app.innerHTML = `<section class="panel empty-group"><h2>Guest invitation</h2><p>${esc(err.message)}</p>
+      ${button("Back to groups", "cancel-link")}</section>`;
+    return;
+  }
+  app.innerHTML = `<section class="panel empty-group"><h2>Join ${esc(preview.group)}</h2>
+    <p>Accept as ${esc(state.user.email)} to take over ${esc(preview.guest)}’s existing expenses and balance.</p>
+    <form>${errorBox}<div class="actions"><button type="submit" class="btn">Accept invitation</button>
+    ${button("Decline", "cancel-link")}</div></form></section>`;
+  bindForm(app.querySelector("form"), async () => {
+    const result = await api("/invitations/accept", "POST", {token});
+    sessionStorage.removeItem("expense-invite");
+    try { await loadGroups(result.group_id); } catch (err) { showLoadError(err); }
+  });
+}
+
+function cancelLink() {
+  sessionStorage.removeItem("expense-invite");
+  sessionStorage.removeItem("expense-reset");
+  boot();
+}
+
+function openAccountLink() {
+  const incoming = new URLSearchParams(location.hash.slice(1));
+  for (const kind of ["invite", "reset"]) {
+    if (incoming.has(kind)) {
+      sessionStorage.removeItem("expense-" + (kind === "invite" ? "reset" : "invite"));
+      sessionStorage.setItem("expense-" + kind, incoming.get(kind));
+      history.replaceState(null, "", location.pathname + location.search);
+      if (dialog.open) dialog.close();
+      loadVersion++;
+      break;
+    }
+  }
+  boot();
+}
+window.addEventListener("hashchange", openAccountLink);
+openAccountLink();

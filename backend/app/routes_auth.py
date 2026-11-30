@@ -34,4 +34,4 @@ def login_user(email: str, password: str, db: Session):
     user = db.query(models.User).filter(models.User.email == email).first()
     if not user or not user.password_hash or not verify_password(password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid email or password")
-    return {"access_token": create_access_token(user.id), "token_type": "bearer"}
+    return {"access_token": create_access_token(user.id, user.session_version), "token_type": "bearer"}

@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app import schemas
 from fastapi.staticfiles import StaticFiles
+from app.routes_links import router as links_router
 from app.routes_groups import router as groups_router
 
 from fastapi.security import OAuth2PasswordRequestForm
@@ -17,6 +18,7 @@ from app import models
 
 app = FastAPI(title="Expense Splitter")
 app.include_router(groups_router)
+app.include_router(links_router)
 
 @app.get("/health")
 def health():

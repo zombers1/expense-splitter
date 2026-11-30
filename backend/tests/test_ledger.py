@@ -1,6 +1,10 @@
 """Exercise the running HTTP application against an isolated, migrated database."""
 from concurrent.futures import ThreadPoolExecutor
 import json
+import sqlite3
+import time
+from email import policy
+from email.parser import BytesParser
 import os
 from pathlib import Path
 import re
@@ -23,7 +27,9 @@ class GroupLedgerTest(unittest.TestCase):
         cls.env = {**os.environ, "DATABASE_URL": f"sqlite:///{temp.name}/test.sqlite3",
                    "SECRET_KEY": "isolated-test-key", "PYTHONPATH": str(BACKEND)}
         # Start with a pre-existing account at the previous repo's migration head.
-        import sqlite3
+        cls.db_path = Path(temp.name) / "test.sqlite3"
+        cls.mail = Path(temp.name) / "mail"
+        cls.env.update(APP_BASE_URL="http://127.0.0.1:8000", LOCAL_MAIL_DIR=str(cls.mail), SMTP_HOST="")
         def migrate(revision):
             subprocess.run([sys.executable, "-m", "alembic", "upgrade", revision], cwd=BACKEND,
                            env=cls.env, check=True, capture_output=True)
@@ -135,3 +141,64 @@ class GroupLedgerTest(unittest.TestCase):
         self.call(url, "DELETE", token=owner, expected=204)
         self.assertEqual(view()["expenses"], [])
         self.assertEqual(view()["suggestions"], [])
+
+    def test_password_recovery(self):
+        old_session = self.account("Recover")
+        email = "recover@example.com"
+        reset = "/auth/password-reset"
+        reply = self.call(reset+"/request", "POST", {"email": "unknown@example.com"}, expected=202)
+        self.assertEqual(reply, self.call(reset+"/request", "POST", {"email": email}, expected=202))
+        self.call(reset+"/request", "POST", {"email": email}, expected=202)
+        for _ in range(100):
+            files = list(self.mail.glob("*.eml"))
+            if files and files[0].stat().st_size:
+                break
+            time.sleep(.02)
+        self.assertEqual(len(files), 1)
+        msg = BytesParser(policy=policy.default).parsebytes(files[0].read_bytes())
+        self.assertEqual(str(msg["To"]), email)
+        token = re.search(r"#reset=([a-zA-Z0-9_-]+)", msg.get_content()).group(1)
+        change = {"token": token, "password": "new-password"}
+        self.call(reset+"/confirm", "POST", change, expected=204)
+        self.call(reset+"/confirm", "POST", change, expected=400)
+        self.call("/me", token=old_session, expected=401)
+        self.call("/auth/login", "POST", parse.urlencode(dict(username=email,password="test-password")), expected=401)
+        new = self.call("/auth/login", "POST", parse.urlencode(dict(username=email,password="new-password")))
+        self.assertEqual(self.call("/me", token=new["access_token"])["email"], email)
+        # The same digest cannot be used past its expiry.
+        import hashlib
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute("UPDATE users SET reset_digest=?,reset_expires=0 WHERE email=?",
+                         (hashlib.sha256(token.encode()).hexdigest(), email))
+        self.call(reset+"/confirm", "POST", change, expected=400)
+
+    def test_guest_claim(self):
+        owner = self.account("TripOwner")
+        friend = self.account("Traveller")
+        group = self.call("/groups", "POST", {"name":"Trip"}, owner, 201)
+        path = "/groups/" + str(group["id"])
+        payer = self.call(path, token=owner)["members"][0]["id"]
+        guest = self.call(path+"/members", "POST", {"name":"Guest"}, owner, 201)["id"]
+        self.call(path+"/expenses", "POST", dict(description="Tickets", date="2026-11-30",
+            amount_cents=1500, payer_id=payer, shares=[{"member_id":guest}]), owner, 201)
+        url = f"{path}/members/{guest}/invite"
+        self.call(url, "POST", token=friend, expected=404)
+        def invite():
+            return self.call(url, "POST", token=owner)
+        revoked = invite()
+        self.call(url, "DELETE", token=owner, expected=204)
+        self.call("/invitations/accept", "POST", revoked, friend, 410)
+        replaced = invite()
+        active = invite()
+        self.call("/invitations/accept", "POST", replaced, friend, 410)
+        self.call("/invitations/accept", "POST", active, owner, 409)
+        self.call("/invitations/accept", "POST", active, expected=401)
+        self.assertEqual(self.call("/invitations/preview", "POST", active, friend),
+                         {"guest":"Guest", "group":"Trip"})
+        self.assertEqual(self.call("/invitations/accept", "POST", active, friend)["group_id"], group["id"])
+        self.call("/invitations/accept", "POST", active, friend, 410)
+        detail = self.call(path, token=friend)
+        self.assertEqual(detail["members"][1]["id"], guest)
+        self.assertEqual(detail["members"][1]["balance_cents"], -1500)
+        self.assertEqual(detail["members"][1]["user_id"], self.call("/me", token=friend)["id"])
+        self.call(url, "POST", token=owner, expected=404)

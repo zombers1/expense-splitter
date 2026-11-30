@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, func
+from sqlalchemy import BigInteger, Column, Index, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, func
 from app.db import Base
 
 class User(Base):
@@ -7,6 +7,10 @@ class User(Base):
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String(120), unique=True, index=True, nullable=False)
     email = Column(String(255), unique=True, index=True, nullable=False)
+    __table_args__ = (Index("ix_users_reset", "reset_digest", unique=True),)
+    session_version = Column(Integer, nullable=False, server_default="0")
+    reset_digest = Column(String(64))
+    reset_expires = Column(BigInteger)
     password_hash = Column(String(255), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
@@ -22,7 +26,10 @@ class Group(Base):
 
 class Member(Base):
     __tablename__ = "members"
-    __table_args__ = (UniqueConstraint("group_id", "user_id"), UniqueConstraint("group_id", "name"))
+    __table_args__ = (UniqueConstraint("group_id", "user_id"), UniqueConstraint("group_id", "name"),
+                      Index("ix_members_invite", "invite_digest", unique=True))
+    invite_digest = Column(String(64))
+    invite_expires = Column(BigInteger)
     id = Column(Integer, primary_key=True)
     group_id = Column(ForeignKey("groups.id"), nullable=False, index=True)
     user_id = Column(ForeignKey("users.id"))

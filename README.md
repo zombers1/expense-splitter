@@ -50,3 +50,18 @@ python -m unittest discover -s backend/tests -v
 ```
 
 The tests migrate an isolated database and exercise the HTTP API, including existing account preservation, group permissions, split validation, concurrent retries, partial payments, and corrections.
+
+## Password recovery and guest invitations
+
+Select **Forgot password?** on the sign-in page. Reset links expire after 30 minutes, work once, and sign out existing sessions on use. In the local launcher, reset messages are saved as private email files under `backend/.local/mail/`. Open the newest message for your address and follow its link on the same Mac. The app serves only the static frontend directory.
+
+For a hosted instance, configure these environment variables for outbound email:
+
+| Variable | Value |
+| --- | --- |
+| `APP_BASE_URL` | Public HTTPS origin for this instance |
+| `MAIL_FROM` | Sender address approved by your mail provider |
+| `SMTP_HOST`, `SMTP_PORT` | Provider's STARTTLS server and port (defaults to 587) |
+| `SMTP_USER`, `SMTP_PASSWORD` | Provider credentials if authentication is required |
+
+Group owners can select **Invite** next to a guest and privately share the generated link. The recipient signs in or creates an account, previews the group and guest name, then accepts. Their account takes over the existing guest membership and its balances. Each link expires after seven days and can be replaced or revoked through the same dialog. A link from the local launcher works on the Mac running the app. For remote friends, create invitations from the deployed HTTPS site.

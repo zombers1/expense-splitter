@@ -21,5 +21,9 @@ if __name__ == "__main__":
         except FileExistsError:
             pass
         os.environ["SECRET_KEY"] = key.read_text()
+    port = int(os.getenv("PORT", "8000"))
+    os.environ.setdefault("APP_BASE_URL", f"http://127.0.0.1:{port}")
+    if not os.getenv("SMTP_HOST"):
+        os.environ.setdefault("LOCAL_MAIL_DIR", str(local / "mail"))
     command.upgrade(Config(str(root / "alembic.ini")), "head")
-    uvicorn.run("app.main:app", host="127.0.0.1", port=int(os.getenv("PORT", "8000")))
+    uvicorn.run("app.main:app", host="127.0.0.1", port=port)
