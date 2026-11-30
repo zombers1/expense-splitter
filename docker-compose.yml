@@ -1,4 +1,4 @@
-# Docker Compose configuration for Expense Splitter backend with PostgreSQL
+# Docker Compose configuration for Evenly backend with PostgreSQL
 services:
   db:
     image: postgres:16

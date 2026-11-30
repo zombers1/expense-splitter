@@ -1,4 +1,4 @@
-# Expense Splitter
+# Evenly
 
 A shared expense tracker for trips, households, and dinners. Pick who paid, choose who shared the bill, and see exactly what each person owes after repayments.
 
@@ -31,7 +31,7 @@ python -m pip install -r backend/requirements.txt
 python backend/run_local.py
 ```
 
-Open [Expense Splitter on localhost](http://127.0.0.1:8000), create an account, then create a group. The launcher applies migrations and saves your ledger in SQLite between restarts. For Windows commands, PostgreSQL, and a shareable deployment, see the [setup guide](docs/setup.md).
+Open [Evenly on localhost](http://127.0.0.1:8000), create an account, then create a group. The launcher applies migrations and saves your ledger in SQLite between restarts. For Windows commands, PostgreSQL, and a shareable deployment, see the [setup guide](docs/setup.md).
 
 ## Inside the project
 

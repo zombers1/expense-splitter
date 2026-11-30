@@ -16,7 +16,7 @@ from app.routes_auth import register_user, login_user
 from app.security import get_current_user
 from app import models
 
-app = FastAPI(title="Expense Splitter")
+app = FastAPI(title="Evenly")
 app.include_router(groups_router)
 app.include_router(links_router)
 

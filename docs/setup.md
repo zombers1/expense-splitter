@@ -71,4 +71,4 @@ python -m unittest discover -s backend/tests -v
 
 The suite starts a temporary HTTP server, migrates an isolated SQLite database, and checks access rules, rounding, concurrent retries, partial repayments, password recovery, guest claims, trip removal, archiving, and expense restoration.
 
-[Back to Expense Splitter](../README.md)
+[Back to Evenly](../README.md)

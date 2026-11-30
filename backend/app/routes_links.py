@@ -56,9 +56,9 @@ def mail_settings():
 
 def deliver_reset(email, token, base, local):
     msg = EmailMessage()
-    msg["From"] = os.getenv("MAIL_FROM", "expense-splitter@localhost")
+    msg["From"] = os.getenv("MAIL_FROM", "evenly@localhost")
     msg["To"] = email
-    msg["Subject"] = "Reset your Expense Splitter password"
+    msg["Subject"] = "Reset your Evenly password"
     msg.set_content(f"Choose a new password within 30 minutes:\n\n{base}/#reset={token}\n\n"
                     "If you didn't request this change, you can ignore this message.")
     if local:

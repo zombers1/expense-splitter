@@ -101,8 +101,8 @@ function signOut() {
 }
 function authPage(register) {
   account.innerHTML = "";
-  app.innerHTML = `<div class="account-page"><section class="pitch"><h1>Shared expenses,<br>down to the cent.</h1>
-    <p class="intro">Keep a group ledger, split each bill, and see who owes whom.</p>
+  app.innerHTML = `<div class="account-page"><section class="pitch"><h1>Split the bill.<br>Keep track together.</h1>
+    <p class="intro">Use Evenly to track what everyone paid and who owes whom, from one dinner to a whole trip.</p>
     <div class="receipt-wrap"><div class="receipt"><strong>DINNER FOR THREE</strong>
     <div class="between"><span>Shared bill</span><span>$72.30</span></div>
     <div class="between total"><span>Each person pays</span><b>$24.10</b></div></div></div></section>

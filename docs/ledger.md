@@ -35,4 +35,4 @@ Open an expense to change its payer, date, amount, or shares. Deleting it remove
 | **Archive trip** | Moves the group out of the active picker for everyone. Members can open **Archived trips** to review bills, make corrections, and record repayments. The owner can **Reopen trip**. |
 | **Delete trip** | Permanently removes the group, including payments, invitations, and recoverable expenses. The confirmation names the trip. |
 
-[Back to Expense Splitter](../README.md)
+[Back to Evenly](../README.md)

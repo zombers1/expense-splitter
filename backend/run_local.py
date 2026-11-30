@@ -1,4 +1,4 @@
-"""Start a persistent, single-process local Expense Splitter."""
+"""Start a persistent, single-process local Evenly."""
 import os
 from pathlib import Path
 import secrets
