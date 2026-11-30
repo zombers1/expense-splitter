@@ -71,3 +71,9 @@ Group owners can select **Invite** next to a guest and privately share the gener
 Owners can choose **Remove** beside a person under **Balances**. Removal ends their access, revokes their guest invitation, and excludes them from new bills. Earlier entries keep their names and amounts. Former members with an outstanding balance remain visible for settlement. Adding the same account by email or the same guest by name restores their membership.
 
 Select a bill in **Expenses** to edit it or choose **Delete**. The confirmation identifies the entry and amount. To remove an entire group, the owner can choose **Delete trip** and confirm the trip name shown. This permanently removes the group's ledger for everyone.
+
+## Undo, archive and balances
+
+- After deleting an expense, choose **Undo** in the ledger. The **Deleted** tab also lets members restore a bill after refreshing or signing back in. Restoring brings back the original date, payer and exact shares. Permanent trip deletion also clears recoverable bills.
+- Owners can **Archive trip** to move a group out of the active picker for everyone. Use **Archived trips** to open its ledger, or **Reopen trip** to return it to the picker. Archiving organizes trips; existing members can still record corrections and repayments.
+- Select your balance in the summary, or anyone's amount under **Balances**, to see bills paid, shares owed, repayments sent and repayments received. Each line shows its signed contribution to the final balance.

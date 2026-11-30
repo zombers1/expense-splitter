@@ -1,6 +1,9 @@
 """Group arithmetic. All amounts are integer minor units of the group's currency."""
 
 
+from dataclasses import dataclass
+
+
 def allocate(total, shares, members):
     participants = sorted(s.member_id for s in shares)
     if len(set(participants)) != len(shares) or not set(participants) <= members:
@@ -13,16 +16,28 @@ def allocate(total, shares, members):
     return "exact", {s.member_id: s.cents for s in shares}
 
 
+@dataclass
+class Balance:
+    bills_paid: int = 0
+    shares_owed: int = 0
+    payments_sent: int = 0
+    payments_received: int = 0
+
+    @property
+    def net(self):
+        return self.bills_paid - self.shares_owed + self.payments_sent - self.payments_received
+
+
 def balances(members, expenses, shares, payments):
-    net = dict.fromkeys(members, 0)
+    totals = {member: Balance() for member in members}
     for expense in expenses:
-        net[expense.payer_id] += expense.amount_cents
+        totals[expense.payer_id].bills_paid += expense.amount_cents
     for share in shares:
-        net[share.member_id] -= share.cents
+        totals[share.member_id].shares_owed += share.cents
     for payment in payments:
-        net[payment.sender_id] += payment.amount_cents
-        net[payment.recipient_id] -= payment.amount_cents
-    return net
+        totals[payment.sender_id].payments_sent += payment.amount_cents
+        totals[payment.recipient_id].payments_received += payment.amount_cents
+    return totals
 
 
 def suggestions(net):

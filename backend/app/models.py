@@ -1,4 +1,4 @@
-from sqlalchemy import BigInteger, Boolean, Column, Index, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, func, true
+from sqlalchemy import BigInteger, Boolean, Column, Index, Date, DateTime, ForeignKey, Integer, String, UniqueConstraint, false, func, true
 from app.db import Base
 
 class User(Base):
@@ -18,6 +18,7 @@ class User(Base):
 
 class Group(Base):
     __tablename__ = "groups"
+    archived = Column(Boolean, nullable=False, server_default=false())
     id = Column(Integer, primary_key=True)
     name = Column(String(120), nullable=False)
     currency = Column(String(3), nullable=False)
@@ -39,6 +40,7 @@ class Member(Base):
 
 class Expense(Base):
     __tablename__ = "expenses"
+    deleted = Column(Boolean, nullable=False, server_default=false())
     __table_args__ = (UniqueConstraint("group_id", "request_key"),)
     request_key = Column(String(36))
     id = Column(Integer, primary_key=True)

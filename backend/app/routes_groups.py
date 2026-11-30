@@ -1,3 +1,4 @@
+from dataclasses import asdict
 from datetime import date
 from typing import Annotated
 from uuid import UUID
@@ -40,7 +41,7 @@ Editable = Annotated[Group, Depends(write_group)]
 
 
 def group_info(group):
-    return {"id": group.id, "name": group.name, "currency": group.currency, "owner_id": group.owner_id}
+    return {"id": group.id, "name": group.name, "currency": group.currency, "owner_id": group.owner_id, "archived": group.archived}
 
 
 def group_rows(db, model, group_id):
@@ -49,17 +50,19 @@ def group_rows(db, model, group_id):
 
 def ledger_data(db, group):
     members = group_rows(db, Member, group.id)
-    expenses = group_rows(db, Expense, group.id)
+    expenses = db.query(Expense).filter_by(group_id=group.id, deleted=False).order_by(Expense.id).all()
     payments = group_rows(db, Payment, group.id)
-    shares = (db.query(Share).join(Expense).filter(Expense.group_id == group.id)
+    shares = (db.query(Share).join(Expense).filter(Expense.group_id == group.id, Expense.deleted.is_(False))
               .order_by(Share.expense_id, Share.member_id).all())
-    net = ledger.balances([m.id for m in members], expenses, shares, payments)
-    return members, expenses, payments, shares, net
+    totals = ledger.balances([m.id for m in members], expenses, shares, payments)
+    return members, expenses, payments, shares, totals
 
 
 @router.get("")
-def groups(db: DB, user: Account):
+def groups(db: DB, user: Account, include_archived: bool = False):
     rows = db.query(Group).join(Member).filter(Member.user_id == user.id, Member.active.is_(True)).order_by(Group.id)
+    if not include_archived:
+        rows = rows.filter(Group.archived.is_(False))
     return [group_info(g) for g in rows]
 
 
@@ -75,13 +78,18 @@ def create_group(data: schemas.GroupCreate, db: DB, user: Account):
 
 @router.get("/{group_id}")
 def detail(group: Annotated[Group, Depends(read_group)], db: DB):
-    members, expenses, payments, shares, net = ledger_data(db, group)
+    members, expenses, payments, shares, totals = ledger_data(db, group)
+    deleted = (db.query(Expense.id, Expense.description, Expense.amount_cents, Expense.date)
+               .filter_by(group_id=group.id, deleted=True).order_by(Expense.id.desc()))
+    net = {member: balance.net for member, balance in totals.items()}
     splits = {e.id: [] for e in expenses}
     for s in shares:
         splits[s.expense_id].append(dict(member_id=s.member_id, cents=s.cents))
     return {
         **group_info(group),
-        "members": [dict(id=m.id, name=m.name, user_id=m.user_id, active=m.active, balance_cents=net[m.id]) for m in members],
+        "members": [dict(id=m.id, name=m.name, user_id=m.user_id, active=m.active, balance_cents=net[m.id],
+                         breakdown_cents=asdict(totals[m.id])) for m in members],
+        "deleted_expenses": [row._asdict() for row in deleted],
         "expenses": [dict(id=e.id, description=e.description, date=e.date, amount_cents=e.amount_cents,
                           payer_id=e.payer_id, split_mode=e.split_mode, shares=splits[e.id]) for e in expenses],
         "payments": [dict(id=p.id, sender_id=p.sender_id, recipient_id=p.recipient_id,
@@ -93,6 +101,14 @@ def detail(group: Annotated[Group, Depends(read_group)], db: DB):
 def require_owner(group, user):
     if group.owner_id != user.id:
         raise HTTPException(403, "Only the group owner can manage this trip")
+
+
+@router.put("/{group_id}/archive")
+def archive_group(data: schemas.GroupArchive, group: Editable, db: DB, user: Account):
+    require_owner(group, user)
+    group.archived = data.archived
+    db.commit()
+    return group_info(group)
 
 
 @router.delete("/{group_id}", status_code=204)
@@ -196,14 +212,23 @@ def add_expense(data: schemas.ExpenseInput, group: Editable, db: DB, key: Reques
 
 @router.put("/{group_id}/expenses/{entry_id}")
 def update_expense(entry_id: int, data: schemas.ExpenseInput, group: Editable, db: DB):
-    return save_expense(db, group, data, entry(db, Expense, group, entry_id))
+    expense = entry(db, Expense, group, entry_id)
+    if expense.deleted:
+        raise HTTPException(409, "Restore this expense before editing it")
+    return save_expense(db, group, data, expense)
 
 
 @router.delete("/{group_id}/expenses/{entry_id}", status_code=204)
 def remove_expense(entry_id: int, group: Editable, db: DB):
     expense = entry(db, Expense, group, entry_id)
-    db.query(Share).filter_by(expense_id=expense.id).delete()
-    db.delete(expense)
+    expense.deleted = True
+    db.commit()
+
+
+@router.put("/{group_id}/expenses/{entry_id}/restore", status_code=204)
+def restore_expense(entry_id: int, group: Editable, db: DB):
+    expense = entry(db, Expense, group, entry_id)
+    expense.deleted = False
     db.commit()
 
 
@@ -212,8 +237,10 @@ def record_payment(data: schemas.PaymentInput, group: Editable, db: DB, key: Req
     existing = prior_entry(db, Payment, group, key)
     if existing:
         return {"id": existing.id}
-    *_, net = ledger_data(db, group)
-    maximum = min(-net.get(data.sender_id, 0), net.get(data.recipient_id, 0))
+    *_, totals = ledger_data(db, group)
+    if data.sender_id not in totals or data.recipient_id not in totals:
+        raise HTTPException(422, "Choose people from this group")
+    maximum = min(-totals[data.sender_id].net, totals[data.recipient_id].net)
     if data.amount_cents > maximum:
         raise HTTPException(409, "Payment exceeds the current outstanding balance")
     payment = Payment(group_id=group.id, date=date.today(), request_key=str(key) if key else None, **data.model_dump())

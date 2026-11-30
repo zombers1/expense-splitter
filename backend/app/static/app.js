@@ -2,7 +2,7 @@ const app = document.querySelector("#app");
 const account = document.querySelector("#account");
 const dialog = document.querySelector("#dialog");
 const notice = document.querySelector("#notice");
-const state = { user: null, groups: [], group: null, tab: "expenses" };
+const state = { user: null, groups: [], group: null, tab: "expenses", undo: null };
 let loadVersion = 0;
 let noticeTimer;
 
@@ -94,6 +94,7 @@ function signOut() {
   sessionStorage.removeItem("expense-token");
   state.user = state.group = null;
   state.groups = [];
+  state.undo = null;
   state.tab = "expenses";
   if (dialog.open) dialog.close();
   authPage(false);
@@ -138,10 +139,10 @@ function showLoadError(err) {
 }
 async function loadGroups(preferred = state.group?.id) {
   const version = ++loadVersion;
-  const groups = await api("/groups");
+  const groups = await api("/groups?include_archived=true");
   if (version !== loadVersion) return;
   state.groups = groups;
-  const selected = groups.find(g => g.id === preferred) || groups[0];
+  const selected = groups.find(g => g.id === preferred) || groups.find(g => !g.archived);
   if (selected) return selectGroup(selected.id);
   state.group = null;
   dashboard();
@@ -151,29 +152,37 @@ async function selectGroup(id) {
   const group = await api("/groups/" + id);
   if (version !== loadVersion) return;
   state.group = group;
+  if (state.tab === "deleted_expenses" && !group.deleted_expenses.length) state.tab = "expenses";
   dashboard();
 }
 function dashboard() {
   account.innerHTML = `<span>${esc(state.user.name)}</span>${button("Sign out", "signout", "link")}`;
   const g = state.group;
+  const archived = state.groups.filter(group => group.archived);
+  const archiveLink = archived.length ? button(`Archived trips (${archived.length})`, "archive-list", "link") : "";
   if (!g) {
-    app.innerHTML = `<section class="panel empty-group"><h1>Your groups</h1><p>Create a group for a trip, a household, or a shared meal.</p>${button("Create a group", "new-group", "btn")}</section>`;
+    app.innerHTML = `<section class="panel empty-group"><h1>Your groups</h1><p>${archived.length ? "All your trips are archived." : "Create a group for a trip, a household, or a shared meal."}</p><div class="actions">${button("Create a group", "new-group", "btn")}${archiveLink}</div></section>`;
     return;
   }
   const activeMembers = g.members.filter(m => m.active);
   const formerWithBalances = g.members.filter(m => !m.active && m.balance_cents !== 0);
   const net = myMember().balance_cents;
-  const options = state.groups.map(x => `<option value="${x.id}" ${x.id === g.id ? "selected" : ""}>${esc(x.name)}</option>`).join("");
+  const options = state.groups.filter(x => !x.archived || x.id === g.id).map(x => `<option value="${x.id}" ${x.id === g.id ? "selected" : ""}>${esc(x.name)}</option>`).join("");
   app.innerHTML = `<div class="between"><label class="actions">Group <select id="groups" class="group-picker">${options}</select></label>
-    <div class="actions">${button("New group", "new-group", "link")}
+    <div class="actions">${archiveLink}${button("New group", "new-group", "link")}
+      ${g.owner_id === state.user.id ? button(g.archived ? "Reopen trip" : "Archive trip", "archive-trip", "link") : ""}
       ${g.owner_id === state.user.id ? button("Delete trip", "remove-trip", "link") : ""}</div></div>
+    ${g.archived ? '<p class="eyebrow">Archived trip</p>' : ""}
     <div class="titlebar"><h1>${esc(g.name)}</h1>${button("＋ Add expense", "new-expense", "btn")}</div>
     <section class="summary" aria-label="Group totals">
     ${stat("Group spending", money(g.expenses.reduce((sum,e) => sum + e.amount_cents, 0)))}
-    ${stat(net > 0 ? "You’re owed" : net < 0 ? "You owe" : "Your balance", money(Math.abs(net)))}
+    <button class="stat balance-stat" type="button" data-act="balance" data-id="${myMember().id}">
+      <small>${net > 0 ? "You’re owed" : net < 0 ? "You owe" : "Your balance"}</small><b>${money(Math.abs(net))}</b></button>
     ${stat("People", String(activeMembers.length))}</section>
     <div class="grid"><section class="panel"><h2>Group ledger</h2><div class="tabs">
-    ${tab("expenses", "Expenses", g.expenses.length)}${tab("payments", "Payments", g.payments.length)}</div>
+    ${tab("expenses", "Expenses", g.expenses.length)}${tab("payments", "Payments", g.payments.length)}
+    ${g.deleted_expenses.length ? tab("deleted_expenses", "Deleted", g.deleted_expenses.length) : ""}</div>
+    ${undoBanner(g)}
     ${entries()}</section><aside class="stack"><section class="panel settle"><h2>Settle up</h2>${settlements()}</section>
     <section class="panel"><div class="between"><h2>Balances</h2>${g.owner_id === state.user.id ? button("Add person", "member", "link") : ""}</div>
     ${activeMembers.map(memberRow).join("")}
@@ -194,9 +203,14 @@ function memberRow(m) {
   const v = m.balance_cents;
   return `<div class="row"><span class="avatar" aria-hidden="true">${esc(m.name.charAt(0).toUpperCase())}</span>
     <div class="grow"><strong>${esc(m.name)}</strong><small>${!m.active ? "Former member" : m.user_id === state.user.id ? "You" : m.user_id ? "Member" : "Guest"}</small><div class="actions">${invite}${remove}</div></div>
-    <small class="value ${v > 0 ? "positive" : v < 0 ? "negative" : ""}">${v > 0 ? "Gets " : v < 0 ? "Owes " : ""}${v ? money(Math.abs(v)) : "Settled"}</small></div>`;
+    <button type="button" data-act="balance" data-id="${m.id}" aria-label="Balance breakdown for ${esc(m.name)}" class="link value ${v > 0 ? "positive" : v < 0 ? "negative" : ""}">${v > 0 ? "Gets " : v < 0 ? "Owes " : ""}${v ? money(Math.abs(v)) : "Settled"}</button></div>`;
 }
 function entries() {
+  if (state.tab === "deleted_expenses") {
+    return state.group.deleted_expenses.map(e => `<div class="row"><div class="grow"><strong>${esc(e.description)}</strong>
+      <small>${dateText(e.date)} · ${money(e.amount_cents)}</small></div>
+      <button type="button" class="secondary" data-act="restore-expense" data-id="${e.id}">Restore</button></div>`).join("");
+  }
   const expenses = state.tab === "expenses";
   const rows = [...state.group[state.tab]].sort((a,b) => b.date.localeCompare(a.date) || b.id - a.id);
   if (!rows.length) return empty(expenses ? "Add the first expense to start your ledger." : "Recorded repayments will appear here.");
@@ -302,6 +316,60 @@ function viewPayment(id) {
   modal("Payment details", `<p>${esc(person(p.sender_id).name)} paid ${esc(person(p.recipient_id).name)} <strong>${money(p.amount_cents)}</strong> on ${dateText(p.date)}.</p>`,
     "Done", () => dialog.close(), `<button class="danger" type="button" data-act="remove-payment" data-id="${id}">Delete</button>`);
 }
+function archivedTrips() {
+  const rows = state.groups.filter(g => g.archived).map(g => `<button type="button" class="row row-btn" data-act="open-archived" data-id="${g.id}">${esc(g.name)}</button>`).join("");
+  modal("Archived trips", rows, "Done", () => dialog.close());
+}
+
+function archiveTrip() {
+  const group = state.group;
+  const verb = group.archived ? "Reopen" : "Archive";
+  const destination = group.archived ? "active trips" : "Archived trips";
+  modal(verb + " trip?", `<p>Move <strong>${esc(group.name)}</strong> to ${destination} for everyone? Members can still view the ledger and settle balances.</p>`,
+    verb + " trip", async () => {
+      await api("/groups/" + group.id + "/archive", "PUT", {archived: !group.archived});
+      state.tab = "expenses";
+      await saved(group.archived ? "Trip reopened" : "Trip archived", group.archived ? group.id : null);
+    }, button("Cancel", "close"));
+}
+
+function balanceDetails(id) {
+  const member = person(id);
+  const b = member.breakdown_cents;
+  const lines = [
+    ["Bills paid", b.bills_paid],
+    ["Share of bills", -b.shares_owed],
+    ["Repayments sent", b.payments_sent],
+    ["Repayments received", -b.payments_received],
+  ];
+  const breakdown = lines.map(([label, amount]) => `<div class="between"><span>${label}</span>
+    <strong>${amount < 0 ? "−" : amount > 0 ? "+" : ""}${money(Math.abs(amount))}</strong></div>`).join("");
+  const net = member.balance_cents;
+  modal(esc(member.name) + "’s balance", `<div class="stack">${breakdown}
+    <div class="between balance-result"><strong>${net > 0 ? "Is owed" : net < 0 ? "Owes" : "Settled"}</strong>
+    <strong>${money(Math.abs(net))}</strong></div></div>`, "Done", () => dialog.close());
+}
+
+function undoBanner(group) {
+  if (state.undo?.groupId !== group.id) return "";
+  const bill = group.deleted_expenses.find(e => e.id === state.undo.id);
+  if (!bill) return "";
+  return `<div class="between undo-banner"><span>${esc(bill.description)} deleted.</span>
+    <button type="button" class="link" data-act="restore-expense" data-id="${bill.id}">Undo</button></div>`;
+}
+
+async function restoreExpense(id) {
+  const groupId = state.group.id;
+  try {
+    await api("/groups/" + groupId + "/expenses/" + id + "/restore", "PUT");
+    if (state.group?.id !== groupId) return;
+    state.undo = null;
+    state.tab = "expenses";
+    await selectGroup(groupId);
+    notify("Expense restored");
+  } catch (err) { notify(err.message); }
+}
+
 function removeTrip() {
   const group = state.group;
   modal("Delete trip?", `<p>Permanently delete <strong>${esc(group.name)}</strong> for everyone? This removes its expenses, payments, balances, and invitations.</p>`,
@@ -329,10 +397,15 @@ function confirmRemoval(type, id) {
   modal("Delete " + type + "?", `<p>Delete <strong>${esc(label)}</strong> (${money(record.amount_cents)}) from ${esc(state.group.name)}? Everyone’s balance will be recalculated.</p>`,
     "Delete " + type, async () => {
       await api(groupUrl() + "/" + type + "s/" + id, "DELETE");
-      await saved("Entry deleted");
+      if (isExpense) state.undo = {groupId: state.group.id, id};
+      await saved(isExpense ? "Expense deleted" : "Payment deleted");
     }, button("Cancel", "close"));
 }
 const actions = {
+  "balance": balanceDetails, "restore-expense": restoreExpense,
+  "tab-deleted_expenses": () => { state.tab = "deleted_expenses"; dashboard(); },
+  "archive-list": archivedTrips, "archive-trip": archiveTrip,
+  "open-archived": id => { dialog.close(); state.tab = "expenses"; selectGroup(id).catch(showLoadError); },
   "remove-trip": removeTrip, "remove-member": removeMember,
   "forgot": forgotForm, "invite": inviteForm, "cancel-link": cancelLink,
   "signin": () => authPage(false), "register": () => authPage(true), "retry": boot, "signout": signOut,

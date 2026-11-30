@@ -609,3 +609,26 @@ fieldset {
     gap: 8px;
   }
 }
+
+.balance-stat {
+  text-align: left;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+.balance-stat b {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: .16em;
+}
+.balance-result {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.undo-banner {
+  padding: 10px 14px;
+  border-radius: 8px;
+  margin-top: 12px;
+  background: #ebf2e4;
+  overflow-wrap: anywhere;
+}

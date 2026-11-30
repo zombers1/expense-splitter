@@ -250,3 +250,44 @@ class GroupLedgerTest(unittest.TestCase):
                                             (group["id"],)).fetchone()[0], 0)
             self.assertIsNone(db.execute("SELECT 1 FROM shares WHERE expense_id=?", (expense,)).fetchone())
             self.assertIsNone(db.execute("SELECT 1 FROM payments WHERE id=?", (payment,)).fetchone())
+
+    def test_archive_undo_and_balance_breakdown(self):
+        owner = self.account("CabinOwner")
+        friend = self.account("CabinFriend")
+        stranger = self.account("OtherTraveller")
+        group = self.call("/groups", "POST", {"name": "Cabin"}, owner, 201)
+        path = "/groups/" + str(group["id"])
+        a = self.call(path, token=owner)["members"][0]["id"]
+        b = self.call(path + "/members", "POST", {"email": "cabinfriend@example.com"}, owner, 201)["id"]
+        bill = dict(description="Groceries", date="2026-11-30", amount_cents=1001,
+                    payer_id=a, shares=[{"member_id": a}, {"member_id": b}])
+        key = str(uuid4())
+        expense = self.call(path + "/expenses", "POST", bill, owner, 201, key)["id"]
+        url = path + "/expenses/" + str(expense)
+        self.call(path + "/payments", "POST", dict(sender_id=b, recipient_id=a, amount_cents=200), friend, 201)
+        original = self.call(path, token=owner)
+        self.assertEqual([m["balance_cents"] for m in original["members"]], [300, -300])
+        self.assertEqual(original["members"][0]["breakdown_cents"],
+                         dict(bills_paid=1001, shares_owed=501, payments_sent=0, payments_received=200))
+        self.assertEqual(original["members"][1]["breakdown_cents"],
+                         dict(bills_paid=0, shares_owed=500, payments_sent=200, payments_received=0))
+        self.call(url, "DELETE", token=friend, expected=204)
+        deleted = self.call(path, token=owner)
+        self.assertEqual(deleted["expenses"], [])
+        self.assertEqual(deleted["deleted_expenses"][0]["id"], expense)
+        self.assertEqual([m["balance_cents"] for m in deleted["members"]], [-200, 200])
+        self.call(url, "PUT", bill, owner, 409)
+        self.call(path + "/expenses", "POST", bill, owner, 201, key)
+        self.assertEqual(self.call(path, token=owner)["expenses"], [])
+        self.call(url + "/restore", "PUT", token=stranger, expected=404)
+        self.call(path + "/archive", "PUT", {"archived": True}, friend, 403)
+        self.call(path + "/archive", "PUT", {"archived": True}, owner)
+        self.assertEqual(self.call("/groups", token=friend), [])
+        self.assertEqual(self.call("/groups?include_archived=true", token=friend)[0]["archived"], True)
+        self.assertEqual(self.call("/groups?include_archived=true", token=stranger), [])
+        self.assertEqual(self.call(path, token=friend)["payments"], original["payments"])
+        for _ in range(2):
+            self.call(url + "/restore", "PUT", token=friend, expected=204)
+        self.call(path + "/archive", "PUT", {"archived": False}, owner)
+        self.assertEqual(self.call(path, token=friend), original)
+        self.assertEqual(self.call("/groups", token=friend), [group])

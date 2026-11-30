@@ -30,6 +30,10 @@ class GroupCreate(BaseModel):
     currency: Literal["USD", "EUR", "GBP", "CAD", "AUD"] = "USD"
 
 
+class GroupArchive(BaseModel):
+    archived: bool
+
+
 class MemberCreate(BaseModel):
     name: Name | None = None
     email: EmailStr | None = None
