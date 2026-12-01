@@ -19,6 +19,7 @@ Maya covers the cabin and train tickets, Sam buys groceries, and Jo pays for din
 | Settle up over time | See suggested repayments and record the amount that actually changed hands. Partial payments count, too. |
 | Fix an entry | Edit a bill or delete it. Choose **Undo** immediately or restore the original bill later from **Deleted**. |
 | Finish a trip | Archive it to clear the active list. Members can revisit the ledger and settle outstanding balances. |
+| Recover your account | Choose **Forgot password?** on the sign-in screen. The hosted app emails a single-use link that expires in 30 minutes. |
 
 ## Run locally
 

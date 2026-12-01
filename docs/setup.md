@@ -48,14 +48,20 @@ The single web worker allows 20 signup attempts per network address every 10 min
 
 On the sign-in screen, choose **Forgot password?**. Each reset link expires after 30 minutes, works once, and invalidates existing sessions when used. By default the local launcher saves messages in `backend/.local/mail/`. Open the newest `.eml` for your address on the same machine. On macOS, use **Finder → Go → Go to Folder** to open the hidden directory.
 
-Hosted delivery requires a provider that allows outbound STARTTLS SMTP from the web service. Check your hosting plan’s outbound port limits before configuring a sender. [Render free service limits](https://render.com/docs/free#other-limitations)
+The hosted app sends password reset emails through Brevo using STARTTLS on port `2525`. Render Free blocks outbound connections on the app’s default SMTP port, `587`. [Brevo SMTP setup](https://help.brevo.com/hc/en-us/articles/7924908994450) · [Render free service limits](https://render.com/docs/free#other-limitations)
 
-| Variable | Purpose |
+Verify a sender in Brevo, then open **Settings → SMTP & API → SMTP** to find the SMTP login and generate a key. In the Render web service, open **Environment** and set these variables.
+
+| Variable | Value on Render |
 | --- | --- |
-| `APP_BASE_URL` | Public HTTPS origin used in reset links |
-| `MAIL_FROM` | Sender address approved by the mail provider |
-| `SMTP_HOST`, `SMTP_PORT` | STARTTLS server and port, defaulting to 587 |
-| `SMTP_USER`, `SMTP_PASSWORD` | Credentials when required by the provider |
+| `APP_BASE_URL` | The web service’s public HTTPS origin, used in reset links |
+| `MAIL_FROM` | The verified sender, for example `Evenly <support@example.com>` |
+| `SMTP_HOST` | `smtp-relay.brevo.com` |
+| `SMTP_PORT` | `2525` |
+| `SMTP_USER` | The SMTP login shown in Brevo |
+| `SMTP_PASSWORD` | The generated Brevo SMTP key. Store it in Render’s environment settings. |
+
+Save and deploy. Once Render shows **Live**, request a reset for a registered account whose inbox you control. Check the inbox and **Transactional → Email → Logs** in Brevo to confirm delivery. To switch addresses later, verify the new sender, update `MAIL_FROM` and redeploy.
 
 ## API and tests
 
